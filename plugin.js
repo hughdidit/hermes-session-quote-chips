@@ -254,6 +254,26 @@ const CSS = `
   background: color-mix(in srgb, var(--accent, var(--muted)) 50%, transparent);
   color: var(--foreground);
 }
+.sqc-send-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ui-accent, var(--primary)) 45%, transparent);
+  background: color-mix(in srgb, var(--ui-accent, var(--primary)) 16%, transparent);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+.sqc-send-btn:hover {
+  background: color-mix(in srgb, var(--ui-accent, var(--primary)) 26%, transparent);
+  border-color: var(--ui-accent, var(--primary));
+}
 
 .sqc-popover {
   width: 380px;
@@ -328,6 +348,41 @@ const CSS = `
   font-size: 12px;
   color: var(--ui-text-secondary, var(--muted-foreground));
 }
+.sqc-pop-note-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sqc-pop-note-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sqc-pop-note {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 54px;
+  max-height: 150px;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border, var(--ui-stroke-secondary));
+  background: color-mix(in srgb, var(--muted) 35%, transparent);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  outline: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.sqc-pop-note::placeholder {
+  color: var(--ui-text-tertiary, var(--muted-foreground));
+}
+.sqc-pop-note:focus {
+  border-color: var(--ui-accent, var(--primary));
+  background: color-mix(in srgb, var(--muted) 48%, transparent);
+}
 .sqc-pop-footer {
   display: flex;
   align-items: center;
@@ -335,6 +390,11 @@ const CSS = `
   gap: 8px;
   padding-top: 6px;
   border-top: 1px solid var(--border, var(--ui-stroke-secondary));
+}
+.sqc-pop-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 `
 
@@ -598,6 +658,11 @@ function formatExcerptMarkdown(item, index, total) {
 
   const sections = [header, metaLines.join('\n'), '## Selected Text\n\n' + item.text]
 
+  const trimmedNote = cleanText(item.note)
+  if (trimmedNote) {
+    sections.push('## User Note / Question\n\n' + trimmedNote)
+  }
+
   const hasCtx = Boolean(item.includeContext && (item.contextBefore || item.contextAfter))
   if (hasCtx) {
     const ctxParts = []
@@ -616,6 +681,10 @@ function formatInlineAttachedContext(items) {
       const tag = sourceDisplayLabel(item)
       const label = items.length > 1 ? `Excerpt ${i + 1}/${items.length}` : 'Excerpt'
       const lines = [`📌 [${label} · ${tag}]`, '```text', item.text, '```']
+      const trimmedNote = cleanText(item.note)
+      if (trimmedNote) {
+        lines.push(`Note / Question: ${trimmedNote}`)
+      }
       if (item.includeContext && (item.contextBefore || item.contextAfter)) {
         const ctx = [
           item.contextBefore ? `Before: ${item.contextBefore}` : '',
@@ -630,10 +699,11 @@ function formatInlineAttachedContext(items) {
     .join('\n\n')
 }
 
-function ExcerptChip({ item, onToggleContext, onRemove }) {
+function ExcerptChip({ item, onToggleContext, onChangeNote, onRemove }) {
   const [open, setOpen] = useState(false)
   const words = wordCount(item.text)
   const hasContext = Boolean(item.contextBefore || item.contextAfter)
+  const trimmedNote = cleanText(item.note)
   const sourceLabel = sourceDisplayLabel(item)
   const IconComp = item.toolLabel
     ? icons.Terminal
@@ -644,6 +714,19 @@ function ExcerptChip({ item, onToggleContext, onRemove }) {
   const metaParts = [sourceLabel, `${words}w`]
   if (hasContext && item.includeContext) {
     metaParts.push('+ctx')
+  }
+  if (trimmedNote) {
+    metaParts.push('+note')
+  }
+
+  const tooltipLines = [sourceLabel, '', item.text.slice(0, 260)]
+  if (trimmedNote) {
+    tooltipLines.push('', `Note: ${trimmedNote.slice(0, 180)}`)
+  }
+
+  const closeAndFocusComposer = () => {
+    setOpen(false)
+    host.composer.focus(null)
   }
 
   return jsxs('div', {
@@ -658,7 +741,7 @@ function ExcerptChip({ item, onToggleContext, onRemove }) {
             children: jsxs('button', {
               type: 'button',
               className: 'sqc-chip',
-              title: `${sourceLabel}\n\n${item.text.slice(0, 260)}`,
+              title: tooltipLines.join('\n'),
               children: [
                 jsx('span', {
                   className: 'sqc-chip-icon',
@@ -735,21 +818,66 @@ function ExcerptChip({ item, onToggleContext, onRemove }) {
                     })
                   : null,
                 jsxs('div', {
+                  className: 'sqc-pop-note-wrap',
+                  children: [
+                    jsxs('div', {
+                      className: 'sqc-pop-note-header',
+                      children: [
+                        jsx('label', {
+                          className: 'sqc-pop-label',
+                          htmlFor: `sqc-note-${item.id}`,
+                          children: 'Note or question'
+                        }),
+                        jsx('span', {
+                          className: 'sqc-pop-stats',
+                          children: isMacLike() ? '⌘↵ done' : 'Ctrl+Enter done'
+                        })
+                      ]
+                    }),
+                    jsx('textarea', {
+                      id: `sqc-note-${item.id}`,
+                      className: 'sqc-pop-note',
+                      rows: 2,
+                      value: item.note || '',
+                      placeholder: 'Add context or ask a question about this quote…',
+                      onChange: event => onChangeNote(item.id, event.target.value),
+                      onKeyDown: event => {
+                        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                          event.preventDefault()
+                          closeAndFocusComposer()
+                        }
+                      }
+                    })
+                  ]
+                }),
+                jsxs('div', {
                   className: 'sqc-pop-footer',
                   children: [
                     jsx('span', {
                       className: 'sqc-pop-stats',
                       children: 'Attaches automatically on Send'
                     }),
-                    jsx(Button, {
-                      type: 'button',
-                      variant: 'ghost',
-                      size: 'sm',
-                      onClick: () => {
-                        setOpen(false)
-                        onRemove(item.id)
-                      },
-                      children: 'Remove'
+                    jsxs('div', {
+                      className: 'sqc-pop-footer-actions',
+                      children: [
+                        jsx(Button, {
+                          type: 'button',
+                          variant: 'ghost',
+                          size: 'sm',
+                          onClick: () => {
+                            setOpen(false)
+                            onRemove(item.id)
+                          },
+                          children: 'Remove'
+                        }),
+                        jsx(Button, {
+                          type: 'button',
+                          variant: 'secondary',
+                          size: 'sm',
+                          onClick: closeAndFocusComposer,
+                          children: 'Done'
+                        })
+                      ]
                     })
                   ]
                 })
@@ -772,7 +900,27 @@ function ExcerptChip({ item, onToggleContext, onRemove }) {
   })
 }
 
-function ComposerExcerptStrip({ store }) {
+function derivePromptFromExcerpts(items) {
+  const noted = items
+    .map(item => cleanText(item.note))
+    .filter(Boolean)
+
+  if (noted.length === 1) {
+    return noted[0]
+  }
+  if (noted.length > 1) {
+    const joined = noted.map((note, idx) => `${idx + 1}. ${note}`).join('\n')
+    if (joined.length <= 360) {
+      return joined
+    }
+    return 'Please address the notes on the attached transcript excerpts.'
+  }
+  return items.length === 1
+    ? 'Please review the attached transcript excerpt.'
+    : 'Please review the attached transcript excerpts.'
+}
+
+function ComposerExcerptStrip({ store, onSendExcerpts }) {
   const { sessionId, storedSessionId } = useComposerSession()
   const key = sessionKeyFrom(sessionId, storedSessionId)
   const bySession = useValue(store.bySession)
@@ -781,6 +929,8 @@ function ComposerExcerptStrip({ store }) {
   if (items.length === 0) {
     return null
   }
+
+  const hasNotes = items.some(item => Boolean(cleanText(item.note)))
 
   return jsxs('div', {
     className: 'sqc-strip',
@@ -792,11 +942,31 @@ function ComposerExcerptStrip({ store }) {
           {
             item,
             onToggleContext: (id, checked) => store.setIncludeContext(key, id, checked),
+            onChangeNote: (id, note) => store.setNote(key, id, note),
             onRemove: id => store.remove(key, id)
           },
           item.id
         )
       ),
+      jsx(Tip, {
+        label: hasNotes
+          ? 'Send attached excerpt(s) and note(s) now (or press Enter in the composer)'
+          : 'Send attached excerpt(s) now (or type a prompt and press Enter)',
+        children: jsxs('button', {
+          type: 'button',
+          className: 'sqc-send-btn',
+          onClick: event =>
+            void onSendExcerpts({
+              key,
+              sessionId: storedSessionId || sessionId || null,
+              composerRoot: event.currentTarget.closest('[data-slot="composer-root"]')
+            }),
+          children: [
+            jsx(icons.ArrowUp, { size: 12 }),
+            jsx('span', { children: 'Send' })
+          ]
+        })
+      }),
       items.length > 1
         ? jsx(Tip, {
             label: 'Remove all attached excerpts from this draft',
@@ -846,6 +1016,7 @@ function createExcerptStore(prefsAtom) {
       contextBefore: candidate.contextBefore,
       contextAfter: candidate.contextAfter,
       includeContext: Boolean(prefs.includeContextByDefault),
+      note: '',
       createdAt: Date.now()
     }
 
@@ -878,6 +1049,15 @@ function createExcerptStore(prefsAtom) {
     })
   }
 
+  const setNote = (key, id, note) => {
+    const map = bySession.get()
+    const current = map[key] || []
+    bySession.set({
+      ...map,
+      [key]: current.map(item => (item.id === id ? { ...item, note } : item))
+    })
+  }
+
   const clear = key => {
     const map = bySession.get()
     if (!map[key]) return
@@ -888,7 +1068,7 @@ function createExcerptStore(prefsAtom) {
 
   const getForSession = key => bySession.get()[key] || []
 
-  return { bySession, add, remove, setIncludeContext, clear, getForSession }
+  return { bySession, add, remove, setIncludeContext, setNote, clear, getForSession }
 }
 
 function createFloatingPill(onAttach) {
@@ -982,6 +1162,7 @@ export default {
     let lastSelection = null
     let pointerDown = false
     let syncTimer = null
+    let submittingExcerpts = false
 
     const clearSyncTimer = () => {
       if (syncTimer !== null) {
@@ -990,6 +1171,45 @@ export default {
       }
     }
     ctx.onDispose(clearSyncTimer)
+
+    const sendExcerptsNow = async ({ key, sessionId = null, composerRoot = null } = {}) => {
+      if (submittingExcerpts) return false
+      const targetKey = key || activeSessionKey()
+      const items = store.getForSession(targetKey)
+      if (items.length === 0) return false
+
+      const composerTarget = sessionId || (targetKey !== DRAFT_KEY ? targetKey : null)
+
+      // Never bypass native composer submit when native file/image attachments are staged;
+      // external submit intentionally omits native attachments.
+      if (composerRoot?.querySelector('[data-slot="composer-attachments"]')) {
+        host.composer.focus(composerTarget)
+        host.notify({
+          kind: 'info',
+          message: 'Press Enter or click the main Send button to include your other attachments.'
+        })
+        return false
+      }
+
+      submittingExcerpts = true
+      try {
+        const liveDraft = cleanText((await host.composer.getDraft(composerTarget)) || '')
+        const promptText = liveDraft || derivePromptFromExcerpts(items)
+        const accepted = host.composer.submit(composerTarget, promptText)
+        if (accepted && liveDraft) {
+          // External submit leaves any pre-typed draft text in place; clear it once accepted.
+          await host.composer.setDraft(composerTarget, '')
+        }
+        if (accepted) {
+          haptic('tap')
+        }
+        return Boolean(accepted)
+      } finally {
+        setTimeout(() => {
+          submittingExcerpts = false
+        }, 250)
+      }
+    }
 
     const attachSelection = ({ allowFallback = false, silentEmpty = false } = {}) => {
       let info = inspectTranscriptSelection()
@@ -1106,6 +1326,9 @@ export default {
     // Capture-phase Esc hides the floating pill; Ctrl/Cmd+L attaches an active
     // transcript selection (matching Hermes's Terminal/Preview Ctrl+L pattern)
     // and passes straight through when nothing in the transcript is selected.
+    // Bare Enter inside a completely empty composer submits attached excerpt
+    // chips (using their Note/Question text) so users don't have to type
+    // filler text just to unlock Send.
     ctx.addEventListener(
       window,
       'keydown',
@@ -1113,6 +1336,35 @@ export default {
         if (event.key === 'Escape') {
           floatingPill.hide()
           return
+        }
+        if (
+          event.key === 'Enter' &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          !event.isComposing &&
+          event.keyCode !== 229 &&
+          !submittingExcerpts
+        ) {
+          const targetEl = elementFromNode(event.target)
+          const editor = targetEl?.closest?.('[data-slot="composer-rich-input"]')
+          if (editor) {
+            const composerRoot = editor.closest('[data-slot="composer-root"]')
+            const hasEditorText = Boolean((editor.innerText || '').trim()) || Boolean(editor.querySelector('[data-ref-text]'))
+            const hasNativeAttachments = Boolean(composerRoot?.querySelector('[data-slot="composer-attachments"]'))
+            const hasOpenMenu = Boolean(document.querySelector('[role="listbox"]'))
+            const isBusy = Boolean(host.state.busy?.get?.())
+            const key = activeSessionKey()
+            const items = store.getForSession(key)
+
+            if (!hasEditorText && !hasNativeAttachments && !hasOpenMenu && !isBusy && items.length > 0) {
+              event.preventDefault()
+              event.stopImmediatePropagation()
+              void sendExcerptsNow({ key, sessionId: null, composerRoot })
+              return
+            }
+          }
         }
         if (
           prefs.get().captureCtrlL &&
@@ -1137,7 +1389,7 @@ export default {
       id: 'chips',
       area: COMPOSER_AREAS.top,
       order: 40,
-      render: () => jsx(ComposerExcerptStrip, { store })
+      render: () => jsx(ComposerExcerptStrip, { store, onSendExcerpts: sendExcerptsNow })
     })
 
     // 2. Composer middleware: save excerpts to Hermes's composer-pastes as `@file:`
